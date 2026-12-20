@@ -55,7 +55,10 @@ function parseBlocks(lines, start, end) {
       top.children.push(blk);
       stack.push(blk);
     } else if (/^(next|end)$/.test(trimmed)) {
-      if (stack.length > 1) stack.pop();
+      // Only pop the stack when we are actually inside a config/edit block.
+      // FortiGate backups also contain standalone "end" lines (e.g. closing
+      // "system global" after its own end) — those must not collapse depth.
+      if (stack.length > 1 && (top.type === 'config' || top.type === 'edit')) stack.pop();
     } else if ((m = trimmed.match(RE_KV))) {
       const key = m[1].toLowerCase();
       const value = stripQuotes(m[2]);
@@ -130,7 +133,15 @@ export function parseConfig(text) {
 
   const globals = getConfigProps(root, 'system global');
   const hostname = globals['hostname'] || 'FortiGate';
-  const version = globals['version'] || globals['build'] || '';
+  let version = globals['version'] || globals['build'] || '';
+  if (!version) {
+    // Fallback: read version from backup header comment, e.g.
+    // "# FortiGate 90G v7.4.4,build2555,241018 (GA)"
+    for (const l of lines.slice(0, 40)) {
+      const m = l.match(/v(\d+\.\d+(?:\.\d+)?)(?:,build\d+)?/);
+      if (m) { version = 'v' + m[1]; break; }
+    }
+  }
 
   // VDOMs declared inside "config system vdom"
   const vdoms = [{ name: 'root', root, isGlobal: true }];
